@@ -19,9 +19,13 @@ def feedback_prompt(question, reference_answer, policy_answer, duration):
         'Return only a JSON object. If the policy answer is correct or evidence is insufficient, '
         'return {"verdict":"correct"} or {"verdict":"uncertain"}. Otherwise return '
         '{"verdict":"incorrect","corrected_response":"...","rejected_span":"...",'
-        '"chosen_span":"...","evidence":[{"start_seconds":0.0,"end_seconds":1.0,'
+        '"chosen_span":"...","preserved_text":"...","evidence":[{"start_seconds":0.0,"end_seconds":1.0,'
         '"bbox_xyxy_normalized":null}]}. Spans must each appear exactly once, verbatim, '
-        'in policy_answer and corrected_response respectively. Evidence intervals are in '
+        'in policy_answer and corrected_response respectively. Keep corrections minimal: '
+        'preserved_text must be an exact shared phrase of at least 12 characters; do not '
+        'discard unrelated correct content. Target spans must isolate the disputed claim, '
+        'not the whole answer. Localize evidence to the shortest relevant interval, not the '
+        'entire clip. Evidence intervals are in '
         'seconds of the original video; optional boxes are normalized xyxy in [0,1]. '
         'Use an empty evidence list if localization is uncertain. '
         'Record: ' + record
@@ -60,14 +64,31 @@ def parse_feedback(source, policy_answer, raw_feedback, *, duration_seconds, mod
     for item in evidence:
         if not isinstance(item, dict):
             raise ValueError('Invalid evidence')
-        end = item.get('end_seconds')
-        if isinstance(end, bool) or not isinstance(end, (int, float)) or not math.isfinite(end) or end > duration_seconds:
-            raise ValueError('Evidence extends beyond video duration')
+        start, end = item.get('start_seconds'), item.get('end_seconds')
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+               for v in (start, end)) or not 0 <= start < end <= duration_seconds:
+            raise ValueError('Invalid evidence interval or duration')
+        if end - start >= duration_seconds * 0.9:
+            raise ValueError('Evidence interval covers nearly the entire clip')
+    rejected_span, chosen_span = data.get('rejected_span'), data.get('chosen_span')
+    preserved = data.get('preserved_text')
+    if not isinstance(rejected_span, str) or not isinstance(chosen_span, str):
+        raise ValueError('Target spans must be strings')
+    rejected_span_obj = _unique_span(policy_answer, rejected_span, 'rejected_span')
+    chosen_span_obj = _unique_span(chosen, chosen_span, 'chosen_span')
+    if rejected_span == policy_answer.strip() or chosen_span == chosen.strip():
+        raise ValueError('Target span must isolate a local claim, not the whole answer')
+    if not isinstance(preserved, str) or len(preserved.strip()) < 4:
+        raise ValueError('A meaningful exact preserved_text span is required')
+    if preserved not in policy_answer or preserved not in chosen:
+        raise ValueError('Correction must preserve an exact shared phrase')
+    if preserved in rejected_span or preserved in chosen_span:
+        raise ValueError('Preserved phrase cannot be part of the disputed target span')
     proposal = dict(sample_id=source['sample_id'], pair_id=source['pair_id'],
                     video_path=source['video_path'], question=source['question'], split='train',
                     chosen=chosen, rejected=policy_answer,
-                    chosen_target_spans=[_unique_span(chosen, data.get('chosen_span'), 'chosen_span')],
-                    rejected_target_spans=[_unique_span(policy_answer, data.get('rejected_span'), 'rejected_span')],
+                    chosen_target_spans=[chosen_span_obj],
+                    rejected_target_spans=[rejected_span_obj],
                     evidence=evidence, feedback_model=FEEDBACK_MODEL, feedback_model_revision=model_revision,
                     annotation_verified=False, condition_eligible=False)
     return {'verdict': verdict, 'proposal': validate_proposal(proposal)}

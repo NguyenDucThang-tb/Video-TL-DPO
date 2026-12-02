@@ -17,6 +17,7 @@ def main():
     p.add_argument('--frames', type=int, default=8)
     p.add_argument('--max-new-tokens', type=int, default=256)
     p.add_argument('--limit', type=int, default=None)
+    p.add_argument('--temporal-only', action='store_true', help='Require null boxes in feedback')
     args = p.parse_args()
     if args.frames < 2 or args.frames % 2 or args.max_new_tokens < 1 or (args.limit is not None and args.limit < 1):
         p.error('frames must be even and >= 2; token and limit values must be positive')
@@ -68,7 +69,8 @@ def main():
                     batch = processor(text=[prompt], videos=[video], fps=len(indices) / duration, return_tensors='pt')
                     batch = {k: v.to(model.device) if hasattr(v, 'to') else v for k, v in batch.items()}
                 else:
-                    question = feedback_prompt(source['question'], source['reference_answer'], row['answer'], duration)
+                    question = feedback_prompt(source['question'], source['reference_answer'], row['answer'], duration,
+                                               temporal_only=args.temporal_only)
                     prepared = _prepare_qwen3(processor, frames, indices, fps, total, question, model.device)
                     batch = prepared.encode(prepared.prompt, model.device)
                 with torch.inference_mode():
@@ -78,7 +80,7 @@ def main():
                 result['answer'] = answer
                 if args.stage == 'feedback':
                     result.update(parse_feedback(source, row['answer'], answer, duration_seconds=duration,
-                                                 model_revision=args.revision))
+                                                 model_revision=args.revision, temporal_only=args.temporal_only))
                 result['status'] = 'ok'
             except Exception as exc:
                 result['error'] = f'{type(exc).__name__}: {exc}'

@@ -49,3 +49,15 @@ def test_correct_and_uncertain():
     for verdict in ('correct', 'uncertain'):
         assert parse(json.dumps({'verdict': verdict})) == {'verdict': verdict, 'proposal': None}
     assert 'unverified hint' in feedback_prompt('Q?', 'hint', 'answer', 4)
+
+
+def test_temporal_only_requires_null_box():
+    raw = feedback()
+    result = parse_feedback(source(), 'The door closes. Then the person leaves.', raw,
+                            duration_seconds=3, model_revision='abc', temporal_only=True)
+    assert result['proposal']['evidence'][0]['bbox_xyxy_normalized'] is None
+    raw = feedback(evidence=[dict(start_seconds=1, end_seconds=2, bbox_xyxy_normalized=[0, 0, 1, 1])])
+    with pytest.raises(ValueError, match='explicit null'):
+        parse_feedback(source(), 'The door closes. Then the person leaves.', raw,
+                       duration_seconds=3, model_revision='abc', temporal_only=True)
+    assert 'Always set bbox_xyxy_normalized to null' in feedback_prompt('Q?', 'hint', 'answer', 4, temporal_only=True)

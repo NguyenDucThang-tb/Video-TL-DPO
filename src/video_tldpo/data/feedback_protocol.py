@@ -5,7 +5,7 @@ import math
 from video_tldpo.data.video_feedback import FEEDBACK_MODEL, validate_proposal
 
 
-def feedback_prompt(question, reference_answer, policy_answer, duration):
+def feedback_prompt(question, reference_answer, policy_answer, duration, *, temporal_only=False):
     if not all(isinstance(value, str) and value.strip()
                for value in (question, reference_answer, policy_answer)):
         raise ValueError('Question, reference and policy answer must be nonempty')
@@ -25,7 +25,9 @@ def feedback_prompt(question, reference_answer, policy_answer, duration):
         'incorrect only for a substantive factual mistake, not a paraphrase. When unsure '
         'return uncertain. Localize evidence to the shortest relevant interval, not the '
         'entire clip. Evidence intervals are in '
-        'seconds of the original video; optional boxes are normalized xyxy in [0,1]. '
+        'seconds of the original video. ' +
+        ('Always set bbox_xyxy_normalized to null; do not output coordinates. ' if temporal_only else
+         'Optional boxes are normalized xyxy in [0,1]. ') +
         'Use an empty evidence list if localization is uncertain. '
         'Record: ' + record
     )
@@ -40,7 +42,7 @@ def _unique_span(text, phrase, key):
     return {'start': start, 'end': start + len(phrase), 'text': phrase}
 
 
-def parse_feedback(source, policy_answer, raw_feedback, *, duration_seconds, model_revision):
+def parse_feedback(source, policy_answer, raw_feedback, *, duration_seconds, model_revision, temporal_only=False):
     """Return a structured status and an unverified proposal for incorrect cases."""
     if source.get('split') != 'train':
         raise ValueError('Feedback generation is limited to the train split')
@@ -73,6 +75,8 @@ def parse_feedback(source, policy_answer, raw_feedback, *, duration_seconds, mod
     for item in evidence:
         if not isinstance(item, dict):
             raise ValueError('Invalid evidence')
+        if temporal_only and ('bbox_xyxy_normalized' not in item or item['bbox_xyxy_normalized'] is not None):
+            raise ValueError('Temporal-only feedback requires an explicit null box')
         start, end = item.get('start_seconds'), item.get('end_seconds')
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
                for v in (start, end)) or not 0 <= start < end <= duration_seconds:

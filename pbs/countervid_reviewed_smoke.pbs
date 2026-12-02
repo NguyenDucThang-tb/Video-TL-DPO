@@ -1,0 +1,35 @@
+#!/bin/bash
+#PBS -N vtdpo_review_smoke
+#PBS -P hn98
+#PBS -q gpuhopper
+#PBS -l ngpus=1,ncpus=12,mem=160GB,jobfs=40GB,walltime=00:30:00
+#PBS -l storage=gdata/hn98+scratch/jp09
+#PBS -j oe
+set -euo pipefail
+
+PROJECT=${VIDEO_TLDPO_PROJECT:?Set VIDEO_TLDPO_PROJECT}
+ARCHIVE=${VIDEO_TLDPO_ARCHIVE:?Set VIDEO_TLDPO_ARCHIVE}
+REVIEWED=${VIDEO_TLDPO_REVIEWED:?Set VIDEO_TLDPO_REVIEWED to independently reviewed train JSONL}
+MODEL=${VIDEO_TLDPO_MODEL:?Set VIDEO_TLDPO_MODEL}
+REVISION=${VIDEO_TLDPO_MODEL_REVISION:?Set VIDEO_TLDPO_MODEL_REVISION}
+OUT=${VIDEO_TLDPO_SMOKE_OUT:?Set VIDEO_TLDPO_SMOKE_OUT to a new directory}
+test -r "$ARCHIVE"
+test -r "$REVIEWED"
+test -r "$MODEL/config.json"
+test ! -e "$OUT"
+ENV_ROOT="$PBS_JOBFS/vtdpo_env"
+mkdir -p "$ENV_ROOT" "$PBS_JOBFS/tmp"
+export TMPDIR="$PBS_JOBFS/tmp"
+tar -xzf "$ARCHIVE" -C "$ENV_ROOT"
+unset PYTHONHOME PYTHONPATH
+export PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+"$ENV_ROOT/bin/python" "$ENV_ROOT/bin/conda-unpack"
+export PYTHONPATH="$PROJECT/src"
+hostname
+nvidia-smi
+echo "job=$PBS_JOBID reviewed=$REVIEWED model=$MODEL output=$OUT"
+ARGS=(--input "$REVIEWED" --model "$MODEL" --model-revision "$REVISION"
+      --output "$OUT" --frames 8 --epochs 2 --max-steps 2 --save-every 1)
+"$ENV_ROOT/bin/python" "$PROJECT/scripts/train_reviewed_video_tldpo.py" "${ARGS[@]}" --stop-after 1
+"$ENV_ROOT/bin/python" "$PROJECT/scripts/train_reviewed_video_tldpo.py" "${ARGS[@]}" --resume
+echo "REVIEWED VIDEO TL-DPO RESUME SMOKE COMPLETE: $OUT"

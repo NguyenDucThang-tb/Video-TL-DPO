@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import time
 
 from video_tldpo.data.video_feedback import validate_reviewed_for_condition
@@ -63,11 +64,14 @@ def main():
         args.model, local_files_only=True, torch_dtype=torch.bfloat16, device_map={'': 0})
     if model.config.model_type != 'qwen2_5_vl':
         raise ValueError('Unexpected policy architecture')
+    from video_tldpo.unified import LANGUAGE_ATTENTION_PATTERNS
+    pattern = LANGUAGE_ATTENTION_PATTERNS['qwen25']
     targets = [name for name, module in model.named_modules()
-               if 'language_model.' in name and name.rsplit('.', 1)[-1] in {'q_proj', 'k_proj', 'v_proj', 'o_proj'}
-               and isinstance(module, torch.nn.Linear)]
+               if re.fullmatch(pattern, name) and isinstance(module, torch.nn.Linear)]
     if not targets:
-        raise RuntimeError('No language attention LoRA targets found')
+        attention_names = [name for name, _ in model.named_modules() if 'self_attn' in name and name.endswith('q_proj')]
+        raise RuntimeError(f'No language attention LoRA targets found; q_proj examples: {attention_names[:10]}')
+    print(f'Language attention LoRA targets: {len(targets)}; examples: {targets[:4]}', flush=True)
     model.config.use_cache = False
     model = get_peft_model(model, LoraConfig(r=64, lora_alpha=128, lora_dropout=0.0,
                                              target_modules=targets, bias='none', task_type='CAUSAL_LM'))
@@ -75,7 +79,7 @@ def main():
     model.train()
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=args.learning_rate)
     root = Path(__file__).resolve().parents[1]
-    code_paths = [Path(__file__), root / 'src/video_tldpo/training/video_tldpo.py',
+    code_paths = [Path(__file__), root / 'src/video_tldpo/unified.py', root / 'src/video_tldpo/training/video_tldpo.py',
                   root / 'src/video_tldpo/training/checkpoint.py',
                   root / 'src/video_tldpo/data/span_alignment.py', root / 'src/video_tldpo/data/video_feedback.py',
                   root / 'src/video_tldpo/video/evidence_mask.py', root / 'src/video_tldpo/models/vlm_backends.py',

@@ -31,8 +31,12 @@ def validate_proposal(row):
         raise ValueError("chosen and rejected must differ")
     _spans(row["chosen"], row.get("chosen_target_spans"), "chosen_target_spans")
     _spans(row["rejected"], row.get("rejected_target_spans"), "rejected_target_spans")
-    if row.get("feedback_model") != FEEDBACK_MODEL:
-        raise ValueError("unexpected feedback model")
+    origin = row.get('annotation_origin', 'model_proposal')
+    if origin == 'human_manual':
+        if row.get('feedback_model') is not None:
+            raise ValueError('human manual annotation must not claim a feedback model')
+    elif origin != 'model_proposal' or row.get('feedback_model') != FEEDBACK_MODEL:
+        raise ValueError("unexpected feedback model or annotation origin")
     if row.get("annotation_verified") is not False or row.get("condition_eligible") is not False:
         raise ValueError("model proposals must remain unverified and ineligible")
     for item in row.get("evidence", []):

@@ -31,15 +31,40 @@ def main():
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--frames', type=int, default=8)
     p.add_argument('--limit', type=int)
+    p.add_argument('--prepare-only', action='store_true', help='Write validated rows as JSON; no GPU/model needed')
+    p.add_argument('--prepared', type=Path, help='Validated JSON created with --prepare-only')
     args = p.parse_args()
     if args.output.exists():
         p.error('Output already exists')
     if args.frames < 2 or args.frames % 2 or (args.limit is not None and args.limit < 1):
         p.error('Invalid frames or limit')
-    import pyarrow.parquet as pq
     train_path = args.data_root / 'train/metadata.parquet'
     val_path = args.data_root / 'validation/metadata.parquet'
-    rows = build_textual_validation(pq.read_table(train_path).to_pylist(), pq.read_table(val_path).to_pylist(), args.data_root)
+    train_hash, val_hash = sha256_file(train_path), sha256_file(val_path)
+    if args.prepared:
+        bundle = json.loads(args.prepared.read_text())
+        if (bundle.get('version') != 1 or bundle.get('train_sha256') != train_hash
+                or bundle.get('validation_sha256') != val_hash
+                or bundle.get('data_root') != str(args.data_root.resolve())):
+            raise ValueError('Prepared validation metadata does not match dataset')
+        rows = bundle['rows']
+        for row in rows:
+            video = Path(row['video_path']).resolve()
+            if row.get('split') != 'validation' or not video.is_relative_to((args.data_root / 'validation').resolve()) or not video.is_file():
+                raise ValueError('Prepared row is not a valid validation video')
+    else:
+        import pyarrow.parquet as pq
+        rows = build_textual_validation(pq.read_table(train_path).to_pylist(), pq.read_table(val_path).to_pylist(), args.data_root)
+    if args.prepare_only:
+        if args.prepared:
+            p.error('--prepare-only cannot be combined with --prepared')
+        bundle = {'version': 1, 'data_root': str(args.data_root.resolve()), 'train_sha256': train_hash,
+                  'validation_sha256': val_hash, 'rows': rows}
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open('x') as f:
+            json.dump(bundle, f)
+        print(f'PREPARED VALIDATION: {len(rows)} rows: {args.output}', flush=True)
+        return
     if args.limit is not None:
         rows = rows[:args.limit]
     if not rows:
@@ -60,7 +85,8 @@ def main():
     meta = {'protocol': 'countervid_textual_validation_teacher_forced_answer_pair_v1',
             'score': 'sum_and_mean_answer_token_log_probability', 'tie_policy': 'reported_separately',
             'split': 'validation', 'n_expected': len(rows), 'frames_max': args.frames,
-            'train_metadata_sha256': sha256_file(train_path), 'validation_metadata_sha256': sha256_file(val_path),
+            'train_metadata_sha256': train_hash, 'validation_metadata_sha256': val_hash,
+            'prepared_sha256': sha256_file(args.prepared) if args.prepared else None,
             'model': str(args.model.resolve()), 'adapter': str(args.adapter.resolve()),
             'adapter_sha256': sha256_file(args.adapter / 'adapter_model.safetensors')}
     (args.output / 'run_config.json').write_text(json.dumps(meta, indent=2) + '\n')

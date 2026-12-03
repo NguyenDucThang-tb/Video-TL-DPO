@@ -46,7 +46,7 @@ def test_invalid_inputs():
 
 
 def test_correct_and_uncertain():
-    for verdict in ('correct', 'uncertain'):
+    for verdict in ('correct', 'incomplete', 'uncertain'):
         assert parse(json.dumps({'verdict': verdict})) == {'verdict': verdict, 'proposal': None}
     assert 'unverified hint' in feedback_prompt('Q?', 'hint', 'answer', 4)
 

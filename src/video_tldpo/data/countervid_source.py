@@ -98,3 +98,25 @@ def build_textual_validation(train_rows, validation_rows, root):
                        'question': question.replace('<video>', '').strip(),
                        'chosen': chosen, 'rejected': rejected})
     return output
+
+
+def build_textual_training_pairs(train_rows, validation_rows, root):
+    """CounterVid free-form textual preferences for full-response Vanilla DPO."""
+    check_split_isolation(train_rows, validation_rows)
+    output = []
+    for row in train_rows:
+        if row.get('task_type') != 'A_freeform' or row.get('preference_signal') != 'textual':
+            continue
+        names = row.get('videos_file_names')
+        if row.get('video_roles') != ['context'] or not isinstance(names, list) or len(names) != 1:
+            raise ValueError('Invalid training video roles: ' + row['id'])
+        question, chosen, rejected = row.get('prompt'), row.get('chosen_answer'), row.get('rejected_answer')
+        if not all(isinstance(x, str) and x.strip() for x in (question, chosen, rejected)):
+            raise ValueError('Missing training question or answer: ' + row['id'])
+        if not question.replace('<video>', '').strip() or chosen == rejected:
+            raise ValueError('Invalid training question or identical answers: ' + row['id'])
+        output.append({'sample_id': row['id'], 'base_identifier': row['base_identifier'], 'split': 'train',
+                       'video_path': _local_video(root, 'train', names[0]),
+                       'question': question.replace('<video>', '').strip(),
+                       'chosen': chosen, 'rejected': rejected})
+    return output

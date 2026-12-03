@@ -3,8 +3,24 @@
 import argparse
 import json
 from pathlib import Path
+import warnings
 
 from video_tldpo.data.countervid_source import build_textual_validation, sha256_file
+
+
+def load_adapter_strict(loader, base, adapter):
+    """Fail closed if PEFT reports adapter weights missing during loading."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        model = loader(base, adapter, is_trainable=False)
+    bad = [str(w.message) for w in caught if 'missing adapter keys' in str(w.message).lower()]
+    for warning in caught:
+        if 'missing adapter keys' not in str(warning.message).lower():
+            warnings.warn(str(warning.message), warning.category, stacklevel=2)
+    if bad:
+        raise RuntimeError('PEFT reported missing adapter keys; evaluation is invalid. '
+                           'Check training/evaluation versions and checkpoint names: ' + bad[0][:500])
+    return model
 
 
 def main():
@@ -39,7 +55,7 @@ def main():
     processor = AutoProcessor.from_pretrained(args.model, local_files_only=True, use_fast=True)
     base = Qwen2_5_VLForConditionalGeneration.from_pretrained(args.model, local_files_only=True,
                                                               torch_dtype=torch.bfloat16, device_map={'': 0})
-    model = PeftModel.from_pretrained(base, args.adapter, is_trainable=False).eval()
+    model = load_adapter_strict(PeftModel.from_pretrained, base, args.adapter).eval()
     args.output.mkdir(parents=True, exist_ok=False)
     meta = {'protocol': 'countervid_textual_validation_teacher_forced_answer_pair_v1',
             'score': 'sum_and_mean_answer_token_log_probability', 'tie_policy': 'reported_separately',

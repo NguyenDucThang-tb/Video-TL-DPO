@@ -1,6 +1,6 @@
 import pytest
 
-from video_tldpo.data.countervid_source import build_training_inputs
+from video_tldpo.data.countervid_source import build_training_inputs, build_textual_validation
 
 
 def row(sample_id='a', anchor='anchor', signal='textual'):
@@ -41,3 +41,17 @@ def test_rejects_invalid_role_or_duplicate_id(tmp_path):
     bad = {**row(signal='visual'), 'video_roles': ['rejected', 'chosen']}
     with pytest.raises(ValueError, match='roles'):
         build_training_inputs([bad], [], tmp_path)
+
+
+def test_textual_validation_is_held_out_and_checks_pairs(tmp_path):
+    (tmp_path / 'validation').mkdir()
+    (tmp_path / 'validation' / 'chosen.mp4').touch()
+    validation = {**row('v', 'heldout'), 'rejected_answer': 'The door closes.'}
+    result = build_textual_validation([row()], [validation], tmp_path)
+    assert result[0]['split'] == 'validation'
+    assert result[0]['video_path'].endswith('/validation/chosen.mp4')
+    assert result[0]['chosen'] != result[0]['rejected']
+    with pytest.raises(ValueError, match='overlap'):
+        build_textual_validation([row()], [{**validation, 'base_identifier': 'anchor'}], tmp_path)
+    with pytest.raises(ValueError, match='identical'):
+        build_textual_validation([row()], [{**validation, 'rejected_answer': validation['chosen_answer']}], tmp_path)

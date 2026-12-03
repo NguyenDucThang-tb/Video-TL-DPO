@@ -18,6 +18,7 @@ def main():
     p.add_argument('--max-new-tokens', type=int, default=256)
     p.add_argument('--limit', type=int, default=None)
     p.add_argument('--temporal-only', action='store_true', help='Require null boxes in feedback')
+    p.add_argument('--without-reference', action='store_true', help='Do not include reference in feedback prompt')
     args = p.parse_args()
     if args.frames < 2 or args.frames % 2 or args.max_new_tokens < 1 or (args.limit is not None and args.limit < 1):
         p.error('frames must be even and >= 2; token and limit values must be positive')
@@ -56,6 +57,8 @@ def main():
                 continue
             result = {'sample_id': row['sample_id'], 'stage': args.stage, 'model': args.model,
                       'model_revision': args.revision, 'source': row, 'status': 'error'}
+            if args.stage == 'feedback':
+                result.update(reference_in_prompt=not args.without_reference, temporal_only=args.temporal_only)
             try:
                 frames, indices, fps, total = _sample_video(source['video_path'], args.frames)
                 duration = total / fps
@@ -69,8 +72,8 @@ def main():
                     batch = processor(text=[prompt], videos=[video], fps=len(indices) / duration, return_tensors='pt')
                     batch = {k: v.to(model.device) if hasattr(v, 'to') else v for k, v in batch.items()}
                 else:
-                    question = feedback_prompt(source['question'], source['reference_answer'], row['answer'], duration,
-                                               temporal_only=args.temporal_only)
+                    question = feedback_prompt(source['question'], source.get('reference_answer'), row['answer'], duration,
+                                               temporal_only=args.temporal_only, include_reference=not args.without_reference)
                     prepared = _prepare_qwen3(processor, frames, indices, fps, total, question, model.device)
                     batch = prepared.encode(prepared.prompt, model.device)
                 with torch.inference_mode():

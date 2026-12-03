@@ -61,3 +61,11 @@ def test_temporal_only_requires_null_box():
         parse_feedback(source(), 'The door closes. Then the person leaves.', raw,
                        duration_seconds=3, model_revision='abc', temporal_only=True)
     assert 'Always set bbox_xyxy_normalized to null' in feedback_prompt('Q?', 'hint', 'answer', 4, temporal_only=True)
+
+
+def test_blinded_prompt_omits_reference_completely():
+    prompt = feedback_prompt('Q?', 'SECRET_REFERENCE_123', 'answer', 4,
+                             temporal_only=True, include_reference=False)
+    assert 'SECRET_REFERENCE_123' not in prompt
+    assert 'reference_answer_unverified' not in prompt
+    assert 'Always set bbox_xyxy_normalized to null' in prompt
